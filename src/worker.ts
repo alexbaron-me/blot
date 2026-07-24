@@ -4,12 +4,17 @@ import { analyzePassA } from './analysis/analyze';
 import { detectAngle, estimateBandHeight } from './analysis/angle';
 import { deriveCrop } from './analysis/deriveCrop';
 import { warpRotate } from './export/warp';
+import { invertBlot } from './export/invert';
+import { runExportPipeline } from './export/pipeline';
+import { encodePng16 } from './export/png16';
+import { buildProcessingRecord, type ProcessingRecord } from './export/processingRecord';
 import type { BlotData, Rect } from './types';
 import type { State } from './state';
 
 export type WorkerRequest =
   | { kind: 'decode'; filename: string; buffer: ArrayBuffer }
-  | { kind: 'recompute'; state: State; id: number };
+  | { kind: 'recompute'; state: State; id: number }
+  | { kind: 'export'; invert: boolean; angleDeg: number; crop: Rect; toolVersion: string; id: number };
 
 export type RecomputeOutput = {
   preview: { data: Uint8ClampedArray; width: number; height: number };
@@ -23,19 +28,23 @@ export type RecomputeOutput = {
   rotatedH: number;
 };
 
+export type ExportOutput = {
+  png16: Uint8Array;
+  previewRGBA: { data: Uint8ClampedArray; width: number; height: number };
+  record: ProcessingRecord;
+  outW: number;
+  outH: number;
+};
+
 export type WorkerResponse =
   | { kind: 'decode-ok'; filename: string; stats: { min: number; max: number; mean: number }; meta: SourceMeta }
   | { kind: 'decode-error'; filename: string; message: string }
   | ({ kind: 'recompute-ok'; id: number } & RecomputeOutput)
-  | { kind: 'recompute-error'; id: number; message: string };
+  | { kind: 'recompute-error'; id: number; message: string }
+  | ({ kind: 'export-ok'; id: number } & ExportOutput)
+  | { kind: 'export-error'; id: number; message: string };
 
 let cached: { blot: BlotData; meta: SourceMeta } | null = null;
-
-function invertBlot(blot: BlotData): BlotData {
-  const data = new Float32Array(blot.data.length);
-  for (let i = 0; i < data.length; i++) data[i] = 1 - blot.data[i];
-  return { data, w: blot.w, h: blot.h } as BlotData;
-}
 
 function recompute(state: State): RecomputeOutput {
   if (!cached) throw new Error('recompute requested before a file was decoded');
@@ -119,6 +128,27 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       post({ kind: 'recompute-ok', id: msg.id, ...out }, [out.preview.data.buffer, out.mask.data.buffer]);
     } catch (err) {
       post({ kind: 'recompute-error', id: msg.id, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (msg.kind === 'export') {
+    try {
+      if (!cached) throw new Error('export requested before a file was decoded');
+      const { output, operations } = runExportPipeline(cached.blot, msg.invert, msg.angleDeg, msg.crop);
+      const png16 = encodePng16(output);
+      const preview = toPreview(output);
+      const record = buildProcessingRecord(cached.meta, operations, msg.toolVersion);
+      const out: ExportOutput = {
+        png16,
+        previewRGBA: { data: preview.data, width: preview.width, height: preview.height },
+        record,
+        outW: output.w,
+        outH: output.h,
+      };
+      post({ kind: 'export-ok', id: msg.id, ...out }, [png16.buffer, preview.data.buffer]);
+    } catch (err) {
+      post({ kind: 'export-error', id: msg.id, message: err instanceof Error ? err.message : String(err) });
     }
   }
 };

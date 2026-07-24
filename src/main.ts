@@ -2,6 +2,8 @@ import type { WorkerRequest, WorkerResponse, RecomputeOutput } from './worker';
 import { makeInitialState, UndoStack, type State } from './state';
 import type { Rect } from './types';
 
+const TOOL_VERSION = '0.1.0';
+
 const fileInput = document.getElementById('file-input') as HTMLInputElement;
 const output = document.getElementById('output') as HTMLPreElement;
 const canvas = document.getElementById('preview-canvas') as HTMLCanvasElement;
@@ -21,11 +23,15 @@ const cropHInput = document.getElementById('crop-h') as HTMLInputElement;
 const maskToggle = document.getElementById('mask-toggle') as HTMLInputElement;
 const undoBtn = document.getElementById('undo-btn') as HTMLButtonElement;
 const redoBtn = document.getElementById('redo-btn') as HTMLButtonElement;
+const exportPng16Btn = document.getElementById('export-png16-btn') as HTMLButtonElement;
+const exportPng8Btn = document.getElementById('export-png8-btn') as HTMLButtonElement;
+const exportRecordBtn = document.getElementById('export-record-btn') as HTMLButtonElement;
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 
 let currentState: State | null = null;
 let latest: RecomputeOutput | null = null;
+let currentFilename = 'blot';
 const undo = new UndoStack();
 
 const overlayCanvas = document.createElement('canvas');
@@ -168,7 +174,11 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
 
   if (msg.kind === 'decode-ok') {
     currentState = makeInitialState(msg.meta.photometric);
+    currentFilename = msg.filename.replace(/\.[^.]+$/, '');
     console.log(`[decode] ${msg.filename}`, msg.meta, msg.stats);
+    exportPng16Btn.disabled = false;
+    exportPng8Btn.disabled = false;
+    exportRecordBtn.disabled = false;
     requestRecompute({});
     return;
   }
@@ -178,6 +188,9 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
     output.textContent = `Error: ${msg.message}`;
     currentState = null;
     latest = null;
+    exportPng16Btn.disabled = true;
+    exportPng8Btn.disabled = true;
+    exportRecordBtn.disabled = true;
     return;
   }
 
@@ -185,6 +198,19 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
     if (msg.id !== pendingRequestId) return; // stale
     console.error(`[recompute] ${msg.message}`);
     output.textContent = `Error: ${msg.message}`;
+    return;
+  }
+
+  if (msg.kind === 'export-error') {
+    console.error(`[export] ${msg.message}`);
+    output.textContent = `Export error: ${msg.message}`;
+    return;
+  }
+
+  if (msg.kind === 'export-ok') {
+    if (msg.id !== pendingExportRequestId || !pendingExportKind) return; // stale
+    handleExportResult(pendingExportKind, msg);
+    pendingExportKind = null;
     return;
   }
 
@@ -398,3 +424,67 @@ canvas.addEventListener('keydown', (evt) => {
   const crop = currentState.crop;
   commitCropLocally(clampCropRect({ ...crop, x: crop.x + dx, y: crop.y + dy }));
 });
+
+// --- export ------------------------------------------------------------
+
+type ExportKind = 'png16' | 'png8' | 'record';
+let pendingExportKind: ExportKind | null = null;
+let pendingExportRequestId = -1;
+
+function requestExport(kind: ExportKind) {
+  if (!currentState || !latest) return;
+  const id = nextRequestId++;
+  const req: WorkerRequest = {
+    kind: 'export',
+    invert: currentState.invert,
+    angleDeg: latest.angleDeg, // resolved value — same one the displayed crop is based on
+    crop: currentState.crop,
+    toolVersion: TOOL_VERSION,
+    id,
+  };
+  worker.postMessage(req);
+  pendingExportKind = kind;
+  pendingExportRequestId = id;
+}
+
+function downloadBytes(bytes: Uint8Array, filename: string, mime: string) {
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function handleExportResult(kind: ExportKind, msg: Extract<WorkerResponse, { kind: 'export-ok' }>) {
+  if (kind === 'png16') {
+    downloadBytes(msg.png16, `${currentFilename}.png`, 'image/png');
+    return;
+  }
+  if (kind === 'record') {
+    const json = JSON.stringify(msg.record, null, 2);
+    downloadBytes(new TextEncoder().encode(json), `${currentFilename}.processing-record.json`, 'application/json');
+    return;
+  }
+  // png8, via canvas per spec — lossy, figure-only
+  const c = document.createElement('canvas');
+  c.width = msg.previewRGBA.width;
+  c.height = msg.previewRGBA.height;
+  const cctx = c.getContext('2d')!;
+  const clamped = new Uint8ClampedArray(msg.previewRGBA.data.buffer as ArrayBuffer);
+  cctx.putImageData(new ImageData(clamped, msg.previewRGBA.width, msg.previewRGBA.height), 0, 0);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${currentFilename}.8bit.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, 'image/png');
+}
+
+exportPng16Btn.addEventListener('click', () => requestExport('png16'));
+exportPng8Btn.addEventListener('click', () => requestExport('png8'));
+exportRecordBtn.addEventListener('click', () => requestExport('record'));
