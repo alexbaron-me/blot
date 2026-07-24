@@ -1,5 +1,6 @@
-import { decodeTiff } from './decode/decode';
+import { decodeTiff, type SourceMeta } from './decode/decode';
 import { toPreview } from './preview/preview';
+import { analyzePassA } from './analysis/analyze';
 
 export type WorkerRequest = { kind: 'decode'; filename: string; buffer: ArrayBuffer };
 export type WorkerResponse =
@@ -7,8 +8,11 @@ export type WorkerResponse =
       kind: 'decode-ok';
       filename: string;
       stats: { min: number; max: number; mean: number };
-      meta: unknown;
+      meta: SourceMeta;
       preview: { data: Uint8ClampedArray; width: number; height: number };
+      mask: { data: Uint8Array; w: number; h: number };
+      thresholdValue: number;
+      componentCount: number;
     }
   | { kind: 'decode-error'; filename: string; message: string };
 
@@ -27,14 +31,19 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       sum += v;
     }
     const preview = toPreview(result.blot);
+    const analysis = analyzePassA(result.blot, result.meta.photometric);
+
     const response: WorkerResponse = {
       kind: 'decode-ok',
       filename: msg.filename,
       stats: { min, max, mean: sum / result.blot.data.length },
       meta: result.meta,
       preview: { data: preview.data, width: preview.width, height: preview.height },
+      mask: { data: analysis.keptMask, w: analysis.w, h: analysis.h },
+      thresholdValue: analysis.thresholdValue,
+      componentCount: analysis.keptComponents.length,
     };
-    (self as unknown as Worker).postMessage(response, [preview.data.buffer]);
+    (self as unknown as Worker).postMessage(response, [preview.data.buffer, analysis.keptMask.buffer]);
   } catch (err) {
     const response: WorkerResponse = {
       kind: 'decode-error',
