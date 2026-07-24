@@ -47,9 +47,18 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
     console.log(`[decode] ${msg.filename}`, msg.meta, msg.stats, {
       thresholdValue: msg.thresholdValue,
       componentCount: msg.componentCount,
+      angleDeg: msg.angleDeg,
+      angleMethod: msg.angleMethod,
     });
     output.textContent = JSON.stringify(
-      { meta: msg.meta, stats: msg.stats, thresholdValue: msg.thresholdValue, componentCount: msg.componentCount },
+      {
+        meta: msg.meta,
+        stats: msg.stats,
+        thresholdValue: msg.thresholdValue,
+        componentCount: msg.componentCount,
+        angleDeg: msg.angleDeg,
+        angleMethod: msg.angleMethod,
+      },
       null,
       2,
     );

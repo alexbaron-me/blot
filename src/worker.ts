@@ -1,6 +1,7 @@
 import { decodeTiff, type SourceMeta } from './decode/decode';
 import { toPreview } from './preview/preview';
 import { analyzePassA } from './analysis/analyze';
+import { detectAngle } from './analysis/angle';
 
 export type WorkerRequest = { kind: 'decode'; filename: string; buffer: ArrayBuffer };
 export type WorkerResponse =
@@ -13,6 +14,8 @@ export type WorkerResponse =
       mask: { data: Uint8Array; w: number; h: number };
       thresholdValue: number;
       componentCount: number;
+      angleDeg: number;
+      angleMethod: 'ransac' | 'profile-fallback';
     }
   | { kind: 'decode-error'; filename: string; message: string };
 
@@ -32,6 +35,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     const preview = toPreview(result.blot);
     const analysis = analyzePassA(result.blot, result.meta.photometric);
+    const angle = detectAngle(analysis.keptComponents, analysis.mask, analysis.w, analysis.h);
 
     const response: WorkerResponse = {
       kind: 'decode-ok',
@@ -42,6 +46,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       mask: { data: analysis.keptMask, w: analysis.w, h: analysis.h },
       thresholdValue: analysis.thresholdValue,
       componentCount: analysis.keptComponents.length,
+      angleDeg: angle.angleDeg,
+      angleMethod: angle.method,
     };
     (self as unknown as Worker).postMessage(response, [preview.data.buffer, analysis.keptMask.buffer]);
   } catch (err) {
