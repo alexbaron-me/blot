@@ -1,8 +1,15 @@
 import { decodeTiff } from './decode/decode';
+import { toPreview } from './preview/preview';
 
 export type WorkerRequest = { kind: 'decode'; filename: string; buffer: ArrayBuffer };
 export type WorkerResponse =
-  | { kind: 'decode-ok'; filename: string; stats: { min: number; max: number; mean: number }; meta: unknown }
+  | {
+      kind: 'decode-ok';
+      filename: string;
+      stats: { min: number; max: number; mean: number };
+      meta: unknown;
+      preview: { data: Uint8ClampedArray; width: number; height: number };
+    }
   | { kind: 'decode-error'; filename: string; message: string };
 
 self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
@@ -19,13 +26,15 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       if (v > max) max = v;
       sum += v;
     }
+    const preview = toPreview(result.blot);
     const response: WorkerResponse = {
       kind: 'decode-ok',
       filename: msg.filename,
       stats: { min, max, mean: sum / result.blot.data.length },
       meta: result.meta,
+      preview: { data: preview.data, width: preview.width, height: preview.height },
     };
-    (self as unknown as Worker).postMessage(response);
+    (self as unknown as Worker).postMessage(response, [preview.data.buffer]);
   } catch (err) {
     const response: WorkerResponse = {
       kind: 'decode-error',

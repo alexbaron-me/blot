@@ -19,3 +19,12 @@ export function makeBlotData(data: Float32Array, w: number, h: number): BlotData
 export function toAnalysis(src: BlotData): AnalysisBuf {
   return { data: src.data.slice(), w: src.w, h: src.h } as AnalysisBuf;
 }
+
+/**
+ * Duck-types as ImageData ({ data, width, height }) without depending on the
+ * ImageData constructor, which doesn't exist in Node (tests) or Worker scope
+ * on all engines.
+ */
+export function makePreviewRGBA(data: Uint8ClampedArray, width: number, height: number): PreviewRGBA {
+  return { data, width, height } as unknown as PreviewRGBA;
+}
