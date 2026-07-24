@@ -6,7 +6,9 @@ import { invertBlot } from './invert';
 export type Operation =
   | { op: 'invert' }
   | { op: 'rotate'; degrees: number; interpolation: 'bilinear' }
-  | { op: 'crop'; x: number; y: number; w: number; h: number };
+  | { op: 'crop'; x: number; y: number; w: number; h: number }
+  | { op: 'scale'; factor: number; w: number; h: number }
+  | { op: 'pad'; x: number; targetW: number };
 
 export type ExportResult = { output: BlotData; operations: Operation[] };
 
@@ -15,6 +17,8 @@ export type ExportResult = { output: BlotData; operations: Operation[] };
  * Order matters: invert, then warp, then crop. A no-op step (angle under the
  * warp's own skip threshold, or a crop that's exactly the full frame) is
  * left out of the operations log rather than recorded as a meaningless step.
+ * (Batch mode appends 'scale'/'pad' after this pipeline runs, for
+ * cross-image lane-pitch alignment — see src/batch/batchProcess.ts.)
  */
 export function runExportPipeline(src: BlotData, invert: boolean, angleDeg: number, crop: Rect): ExportResult {
   const operations: Operation[] = [];

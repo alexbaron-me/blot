@@ -8,13 +8,15 @@ import { invertBlot } from './export/invert';
 import { runExportPipeline } from './export/pipeline';
 import { encodePng16 } from './export/png16';
 import { buildProcessingRecord, type ProcessingRecord } from './export/processingRecord';
+import { processSingle, normalizeBatch, buildBatchZip, type BatchResultSummary } from './batch/batchProcess';
 import type { BlotData, Rect } from './types';
 import type { State } from './state';
 
 export type WorkerRequest =
   | { kind: 'decode'; filename: string; buffer: ArrayBuffer }
   | { kind: 'recompute'; state: State; id: number }
-  | { kind: 'export'; invert: boolean; angleDeg: number; crop: Rect; toolVersion: string; id: number };
+  | { kind: 'export'; invert: boolean; angleDeg: number; crop: Rect; toolVersion: string; id: number }
+  | { kind: 'batch'; files: { filename: string; buffer: ArrayBuffer }[]; toolVersion: string; id: number };
 
 export type RecomputeOutput = {
   preview: { data: Uint8ClampedArray; width: number; height: number };
@@ -42,7 +44,16 @@ export type WorkerResponse =
   | ({ kind: 'recompute-ok'; id: number } & RecomputeOutput)
   | { kind: 'recompute-error'; id: number; message: string }
   | ({ kind: 'export-ok'; id: number } & ExportOutput)
-  | { kind: 'export-error'; id: number; message: string };
+  | { kind: 'export-error'; id: number; message: string }
+  | { kind: 'batch-progress'; id: number; completed: number; total: number; filename: string }
+  | {
+      kind: 'batch-ok';
+      id: number;
+      zip: Uint8Array;
+      summaries: BatchResultSummary[];
+      errors: { filename: string; message: string }[];
+    }
+  | { kind: 'batch-error'; id: number; message: string };
 
 let cached: { blot: BlotData; meta: SourceMeta } | null = null;
 
@@ -149,6 +160,29 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       post({ kind: 'export-ok', id: msg.id, ...out }, [png16.buffer, preview.data.buffer]);
     } catch (err) {
       post({ kind: 'export-error', id: msg.id, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (msg.kind === 'batch') {
+    try {
+      const processed = [];
+      const errors: { filename: string; message: string }[] = [];
+      for (let i = 0; i < msg.files.length; i++) {
+        const file = msg.files[i];
+        try {
+          const { blot, meta } = await decodeTiff(file.buffer, file.filename);
+          processed.push(processSingle(blot, meta));
+        } catch (err) {
+          errors.push({ filename: file.filename, message: err instanceof Error ? err.message : String(err) });
+        }
+        post({ kind: 'batch-progress', id: msg.id, completed: i + 1, total: msg.files.length, filename: file.filename });
+      }
+      const normalized = normalizeBatch(processed);
+      const { zip, summaries } = buildBatchZip(normalized, msg.toolVersion);
+      post({ kind: 'batch-ok', id: msg.id, zip, summaries, errors }, [zip.buffer]);
+    } catch (err) {
+      post({ kind: 'batch-error', id: msg.id, message: err instanceof Error ? err.message : String(err) });
     }
   }
 };

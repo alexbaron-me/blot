@@ -81,6 +81,13 @@
       </fieldset>
 
       <pre id="output"></pre>
+
+      <fieldset>
+        <legend>Batch (multiple files → ZIP)</legend>
+        <input type="file" id="batch-file-input" accept=".tif,.tiff,.gel" multiple />
+        <button id="batch-process-btn" disabled>Process batch &amp; download ZIP</button>
+        <pre id="batch-status" style="font-size: 11px; max-height: 160px; overflow: auto; background: #f4f4f4; padding: 6px;"></pre>
+      </fieldset>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

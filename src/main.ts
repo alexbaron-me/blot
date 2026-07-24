@@ -26,6 +26,9 @@ const redoBtn = document.getElementById('redo-btn') as HTMLButtonElement;
 const exportPng16Btn = document.getElementById('export-png16-btn') as HTMLButtonElement;
 const exportPng8Btn = document.getElementById('export-png8-btn') as HTMLButtonElement;
 const exportRecordBtn = document.getElementById('export-record-btn') as HTMLButtonElement;
+const batchFileInput = document.getElementById('batch-file-input') as HTMLInputElement;
+const batchProcessBtn = document.getElementById('batch-process-btn') as HTMLButtonElement;
+const batchStatus = document.getElementById('batch-status') as HTMLPreElement;
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 
@@ -211,6 +214,32 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
     if (msg.id !== pendingExportRequestId || !pendingExportKind) return; // stale
     handleExportResult(pendingExportKind, msg);
     pendingExportKind = null;
+    return;
+  }
+
+  if (msg.kind === 'batch-progress') {
+    if (msg.id !== pendingBatchId) return;
+    batchStatus.textContent = `Processing ${msg.completed}/${msg.total}: ${msg.filename}`;
+    return;
+  }
+
+  if (msg.kind === 'batch-error') {
+    if (msg.id !== pendingBatchId) return;
+    batchStatus.textContent = `Batch error: ${msg.message}`;
+    batchProcessBtn.disabled = false;
+    return;
+  }
+
+  if (msg.kind === 'batch-ok') {
+    if (msg.id !== pendingBatchId) return;
+    downloadBytes(msg.zip, 'blot-batch.zip', 'application/zip');
+    const lines = msg.summaries.map(
+      (s) =>
+        `${s.filename}: angle ${s.angleDeg.toFixed(2)}° (${s.angleMethod}), ${s.componentCount} band(s), ${s.outW}x${s.outH}`,
+    );
+    const errLines = msg.errors.map((e) => `ERROR ${e.filename}: ${e.message}`);
+    batchStatus.textContent = [...lines, ...errLines].join('\n') || 'No files processed.';
+    batchProcessBtn.disabled = false;
     return;
   }
 
@@ -488,3 +517,28 @@ function handleExportResult(kind: ExportKind, msg: Extract<WorkerResponse, { kin
 exportPng16Btn.addEventListener('click', () => requestExport('png16'));
 exportPng8Btn.addEventListener('click', () => requestExport('png8'));
 exportRecordBtn.addEventListener('click', () => requestExport('record'));
+
+// --- batch --------------------------------------------------------------
+
+let batchFiles: File[] = [];
+let pendingBatchId = -1;
+
+batchFileInput.addEventListener('change', () => {
+  batchFiles = Array.from(batchFileInput.files ?? []);
+  batchProcessBtn.disabled = batchFiles.length === 0;
+  batchStatus.textContent = batchFiles.length ? `${batchFiles.length} file(s) selected` : '';
+});
+
+batchProcessBtn.addEventListener('click', async () => {
+  if (batchFiles.length === 0) return;
+  batchProcessBtn.disabled = true;
+  batchStatus.textContent = `Reading ${batchFiles.length} file(s)...`;
+  const files = await Promise.all(batchFiles.map(async (f) => ({ filename: f.name, buffer: await f.arrayBuffer() })));
+  const id = nextRequestId++;
+  pendingBatchId = id;
+  const req: WorkerRequest = { kind: 'batch', files, toolVersion: TOOL_VERSION, id };
+  worker.postMessage(
+    req,
+    files.map((f) => f.buffer),
+  );
+});
