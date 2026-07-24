@@ -187,8 +187,12 @@ export function detectAngle(components: Component[], mask: Uint8Array, w: number
   const ransacUsable =
     ransac && ransac.inlierIdx.length >= 3 && inlierRatio >= 0.6 && Math.abs(ransac.angleDeg) <= 15;
 
+  // Internally this is all "detected skew" convention (rotateMaskNearest(mask, -a)
+  // is what's scored for candidate a). Negate once here so the returned angleDeg
+  // is directly usable as warpRotate's parameter — matching rotateAnalysisNearest's
+  // convention, which is what deriveCrop and the export/preview warp both expect.
   if (ransacUsable) {
-    return { angleDeg: refineAngleByProjection(mask, w, h, ransac!.angleDeg), method: 'ransac' };
+    return { angleDeg: -refineAngleByProjection(mask, w, h, ransac!.angleDeg), method: 'ransac' };
   }
-  return { angleDeg: projectionProfileFallback(mask, w, h), method: 'profile-fallback' };
+  return { angleDeg: -projectionProfileFallback(mask, w, h), method: 'profile-fallback' };
 }

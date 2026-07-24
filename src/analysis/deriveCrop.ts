@@ -33,7 +33,9 @@ export function deriveCrop(
   paddingFraction = 0.05,
 ): DeriveCropResult {
   const prepared = medianBlur3x3(orient(toAnalysis(blot), photometric));
-  const rotated = rotateAnalysisNearest(prepared, -angleDeg);
+  // angleDeg is already in "ready for warpRotate" convention (see detectAngle) —
+  // apply it directly so this matches the same rotation the actual export would do.
+  const rotated = rotateAnalysisNearest(prepared, angleDeg);
   const thresholdValue = thresholdValueFor(rotated.data, method, manualThreshold);
 
   const { w, h, data } = rotated;

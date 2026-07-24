@@ -52,7 +52,10 @@ describe('full pipeline: passA -> angle -> deriveCrop', () => {
     const passA = analyzePassA(blot, photometric);
     const angle = detectAngle(passA.keptComponents, passA.mask, passA.w, passA.h);
 
-    expect(Math.abs(angle.angleDeg - knownAngle)).toBeLessThan(0.05);
+    // angleDeg is returned in "ready for warpRotate" convention, i.e. the
+    // correction to apply — which is the negative of the skew that was baked
+    // into the synthetic pattern above.
+    expect(Math.abs(angle.angleDeg - -knownAngle)).toBeLessThan(0.05);
 
     const bandHeight = estimateBandHeight(passA.keptComponents);
     const result = deriveCrop(blot, photometric, angle.angleDeg, bandHeight);
