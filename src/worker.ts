@@ -1,7 +1,9 @@
 import { decodeTiff, type SourceMeta } from './decode/decode';
 import { toPreview } from './preview/preview';
 import { analyzePassA } from './analysis/analyze';
-import { detectAngle } from './analysis/angle';
+import { detectAngle, estimateBandHeight } from './analysis/angle';
+import { deriveCrop } from './analysis/deriveCrop';
+import type { Rect } from './types';
 
 export type WorkerRequest = { kind: 'decode'; filename: string; buffer: ArrayBuffer };
 export type WorkerResponse =
@@ -16,6 +18,9 @@ export type WorkerResponse =
       componentCount: number;
       angleDeg: number;
       angleMethod: 'ransac' | 'profile-fallback';
+      crop: Rect;
+      rotatedW: number;
+      rotatedH: number;
     }
   | { kind: 'decode-error'; filename: string; message: string };
 
@@ -36,6 +41,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     const preview = toPreview(result.blot);
     const analysis = analyzePassA(result.blot, result.meta.photometric);
     const angle = detectAngle(analysis.keptComponents, analysis.mask, analysis.w, analysis.h);
+    const bandHeight = estimateBandHeight(analysis.keptComponents);
+    const cropResult = deriveCrop(result.blot, result.meta.photometric, angle.angleDeg, bandHeight);
 
     const response: WorkerResponse = {
       kind: 'decode-ok',
@@ -48,6 +55,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       componentCount: analysis.keptComponents.length,
       angleDeg: angle.angleDeg,
       angleMethod: angle.method,
+      crop: cropResult.crop,
+      rotatedW: cropResult.rotatedW,
+      rotatedH: cropResult.rotatedH,
     };
     (self as unknown as Worker).postMessage(response, [preview.data.buffer, analysis.keptMask.buffer]);
   } catch (err) {

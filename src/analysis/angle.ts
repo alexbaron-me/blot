@@ -8,9 +8,15 @@ function median(values: number[]): number {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-export function estimateBandHeight(components: Array<{ bbox: { h: number } }>): number {
+/**
+ * Median height of the largest-area survivors, not all of them — pass A is
+ * intentionally loose and still keeps noise specks alongside real bands, so
+ * a plain median across every kept component skews toward speck height.
+ */
+export function estimateBandHeight(components: Array<{ area: number; bbox: { h: number } }>): number {
   if (components.length === 0) return 0;
-  return median(components.map((c) => c.bbox.h));
+  const top = [...components].sort((a, b) => b.area - a.area).slice(0, 5);
+  return median(top.map((c) => c.bbox.h));
 }
 
 export type RansacResult = { angleDeg: number; inlierIdx: number[] };

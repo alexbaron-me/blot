@@ -49,6 +49,7 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
       componentCount: msg.componentCount,
       angleDeg: msg.angleDeg,
       angleMethod: msg.angleMethod,
+      crop: msg.crop,
     });
     output.textContent = JSON.stringify(
       {
@@ -58,6 +59,9 @@ worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         componentCount: msg.componentCount,
         angleDeg: msg.angleDeg,
         angleMethod: msg.angleMethod,
+        crop: msg.crop,
+        rotatedW: msg.rotatedW,
+        rotatedH: msg.rotatedH,
       },
       null,
       2,

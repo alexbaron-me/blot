@@ -1,11 +1,11 @@
 import type { BlotData } from '../types';
 import { toAnalysis } from '../types';
 import { medianBlur3x3, orient } from './prepare';
-import { buildHistogram, binToValue, otsuThresholdBin, smooth5tap, triangleThresholdBin } from './threshold';
+import { thresholdValueFor, type ThresholdMethod } from './threshold';
 import { connectedComponents, type Component } from './ccl';
 import { filterPassA } from './speckFilter';
 
-export type ThresholdMethod = 'triangle' | 'otsu' | 'manual';
+export type { ThresholdMethod };
 
 export type AnalysisPassAResult = {
   mask: Uint8Array;
@@ -29,16 +29,7 @@ export function analyzePassA(
   manualThreshold?: number,
 ): AnalysisPassAResult {
   const prepared = medianBlur3x3(orient(toAnalysis(blot), photometric));
-  const { hist, min, max } = buildHistogram(prepared.data);
-  const smoothed = smooth5tap(hist);
-
-  let thresholdValue: number;
-  if (method === 'manual') {
-    thresholdValue = manualThreshold ?? (min + max) / 2;
-  } else {
-    const bin = method === 'otsu' ? otsuThresholdBin(smoothed) : triangleThresholdBin(smoothed);
-    thresholdValue = binToValue(bin, min, max);
-  }
+  const thresholdValue = thresholdValueFor(prepared.data, method, manualThreshold);
 
   const { w, h, data } = prepared;
   const mask = new Uint8Array(w * h);

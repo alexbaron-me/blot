@@ -83,6 +83,26 @@ export function triangleThresholdBin(hist: ArrayLike<number>): number {
   return bestBin;
 }
 
+export type ThresholdMethod = 'triangle' | 'otsu' | 'manual';
+
+/** Shared by pass A and the deskewed bbox re-threshold — same method, applied twice. */
+export function thresholdValueFor(data: Float32Array, method: ThresholdMethod, manualValue?: number): number {
+  if (method === 'manual') {
+    if (manualValue !== undefined) return manualValue;
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < data.length; i++) {
+      if (data[i] < min) min = data[i];
+      if (data[i] > max) max = data[i];
+    }
+    return (min + max) / 2;
+  }
+  const { hist, min, max } = buildHistogram(data);
+  const smoothed = smooth5tap(hist);
+  const bin = method === 'otsu' ? otsuThresholdBin(smoothed) : triangleThresholdBin(smoothed);
+  return binToValue(bin, min, max);
+}
+
 /** Classic between-class-variance maximization. Offered as an alternative, not the default. */
 export function otsuThresholdBin(hist: ArrayLike<number>): number {
   const n = hist.length;
