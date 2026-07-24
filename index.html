@@ -4,14 +4,77 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Blot Cleanup</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; display: flex; height: 100vh; }
+      #left { flex: 1; overflow: auto; background: #222; display: flex; align-items: flex-start; justify-content: flex-start; padding: 12px; }
+      #canvas-wrap { position: relative; }
+      #preview-canvas { display: block; background: #000; cursor: default; }
+      #right { width: 320px; flex-shrink: 0; padding: 12px; overflow: auto; border-left: 1px solid #ccc; }
+      #right fieldset { margin-bottom: 12px; }
+      #right label { display: block; margin: 6px 0; }
+      #right .row { display: flex; gap: 6px; }
+      #right .row input[type="number"] { width: 70px; }
+      #file-input { margin-bottom: 12px; }
+      pre#output { font-size: 11px; max-height: 200px; overflow: auto; background: #f4f4f4; padding: 6px; }
+    </style>
   </head>
   <body>
-    <h1>Blot Cleanup — Stage 1 (Decode)</h1>
-    <p>Milestone 1: pick a 16-bit TIFF from a supported imager; decode stats print to console.</p>
-    <input type="file" id="file-input" accept=".tif,.tiff,.gel" />
-    <label><input type="checkbox" id="mask-toggle" checked /> Show mask overlay</label>
-    <canvas id="preview-canvas"></canvas>
-    <pre id="output"></pre>
+    <div id="left">
+      <div id="canvas-wrap">
+        <canvas id="preview-canvas"></canvas>
+      </div>
+    </div>
+    <div id="right">
+      <input type="file" id="file-input" accept=".tif,.tiff,.gel" />
+
+      <fieldset>
+        <legend>Invert / Threshold</legend>
+        <label><input type="checkbox" id="invert-toggle" /> Invert</label>
+        <label>
+          Method
+          <select id="threshold-method">
+            <option value="triangle">Triangle (default)</option>
+            <option value="otsu">Otsu</option>
+            <option value="manual">Manual</option>
+          </select>
+        </label>
+        <label>
+          Manual threshold
+          <input type="range" id="threshold-manual" min="0" max="1" step="0.001" value="0.5" disabled />
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Angle</legend>
+        <label><input type="checkbox" id="angle-auto" checked /> Auto-detect</label>
+        <label>
+          <input type="range" id="angle-slider" min="-15" max="15" step="0.05" value="0" disabled />
+          <span id="angle-value">0.00°</span>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Crop</legend>
+        <label>Padding <input type="range" id="padding-slider" min="0" max="0.3" step="0.01" value="0.05" /></label>
+        <div class="row">
+          <label>x <input type="number" id="crop-x" /></label>
+          <label>y <input type="number" id="crop-y" /></label>
+        </div>
+        <div class="row">
+          <label>w <input type="number" id="crop-w" /></label>
+          <label>h <input type="number" id="crop-h" /></label>
+        </div>
+        <label><input type="checkbox" id="mask-toggle" checked /> Show mask overlay</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>History</legend>
+        <button id="undo-btn" disabled>Undo</button>
+        <button id="redo-btn" disabled>Redo</button>
+      </fieldset>
+
+      <pre id="output"></pre>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

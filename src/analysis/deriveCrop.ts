@@ -13,6 +13,8 @@ export type DeriveCropResult = {
   rotatedW: number;
   rotatedH: number;
   keptComponents: Component[];
+  /** Pass-B survivors only, in the same rotated coordinate space as `crop` — for UI overlay. */
+  keptMask: Uint8Array;
 };
 
 /**
@@ -42,11 +44,17 @@ export function deriveCrop(
   const kh = 3;
   const closed = morphClose(mask, w, h, kw, kh);
 
-  const { components } = connectedComponents(closed, w, h, data);
+  const { components, labels } = connectedComponents(closed, w, h, data);
   const keptComponents = filterPassB(components);
+  const keptLabels = new Set(keptComponents.map((c) => c.label));
+
+  const keptMask = new Uint8Array(w * h);
+  for (let i = 0; i < keptMask.length; i++) {
+    keptMask[i] = labels[i] >= 0 && keptLabels.has(labels[i]) ? 1 : 0;
+  }
 
   const union = unionBbox(keptComponents);
   const crop = union ? padAndClamp(union, paddingFraction, w, h) : { x: 0, y: 0, w, h };
 
-  return { crop, rotatedW: w, rotatedH: h, keptComponents };
+  return { crop, rotatedW: w, rotatedH: h, keptComponents, keptMask };
 }

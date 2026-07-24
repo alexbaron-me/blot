@@ -3,69 +3,122 @@ import { toPreview } from './preview/preview';
 import { analyzePassA } from './analysis/analyze';
 import { detectAngle, estimateBandHeight } from './analysis/angle';
 import { deriveCrop } from './analysis/deriveCrop';
-import type { Rect } from './types';
+import { warpRotate } from './export/warp';
+import type { BlotData, Rect } from './types';
+import type { State } from './state';
 
-export type WorkerRequest = { kind: 'decode'; filename: string; buffer: ArrayBuffer };
+export type WorkerRequest =
+  | { kind: 'decode'; filename: string; buffer: ArrayBuffer }
+  | { kind: 'recompute'; state: State; id: number };
+
+export type RecomputeOutput = {
+  preview: { data: Uint8ClampedArray; width: number; height: number };
+  mask: { data: Uint8Array; w: number; h: number };
+  thresholdValue: number;
+  componentCount: number;
+  angleDeg: number;
+  angleMethod: 'ransac' | 'profile-fallback' | 'manual';
+  suggestedCrop: Rect;
+  rotatedW: number;
+  rotatedH: number;
+};
+
 export type WorkerResponse =
-  | {
-      kind: 'decode-ok';
-      filename: string;
-      stats: { min: number; max: number; mean: number };
-      meta: SourceMeta;
-      preview: { data: Uint8ClampedArray; width: number; height: number };
-      mask: { data: Uint8Array; w: number; h: number };
-      thresholdValue: number;
-      componentCount: number;
-      angleDeg: number;
-      angleMethod: 'ransac' | 'profile-fallback';
-      crop: Rect;
-      rotatedW: number;
-      rotatedH: number;
-    }
-  | { kind: 'decode-error'; filename: string; message: string };
+  | { kind: 'decode-ok'; filename: string; stats: { min: number; max: number; mean: number }; meta: SourceMeta }
+  | { kind: 'decode-error'; filename: string; message: string }
+  | ({ kind: 'recompute-ok'; id: number } & RecomputeOutput)
+  | { kind: 'recompute-error'; id: number; message: string };
+
+let cached: { blot: BlotData; meta: SourceMeta } | null = null;
+
+function invertBlot(blot: BlotData): BlotData {
+  const data = new Float32Array(blot.data.length);
+  for (let i = 0; i < data.length; i++) data[i] = 1 - blot.data[i];
+  return { data, w: blot.w, h: blot.h } as BlotData;
+}
+
+function recompute(state: State): RecomputeOutput {
+  if (!cached) throw new Error('recompute requested before a file was decoded');
+  const { blot, meta } = cached;
+
+  const manualThreshold = state.thresholdMethod === 'manual' ? state.thresholdManual : undefined;
+  const passA = analyzePassA(blot, meta.photometric, state.thresholdMethod, manualThreshold);
+
+  let angleDeg: number;
+  let angleMethod: RecomputeOutput['angleMethod'];
+  if (state.angleAuto) {
+    const angle = detectAngle(passA.keptComponents, passA.mask, passA.w, passA.h);
+    angleDeg = angle.angleDeg;
+    angleMethod = angle.method;
+  } else {
+    angleDeg = state.angleDeg;
+    angleMethod = 'manual';
+  }
+
+  const bandHeight = estimateBandHeight(passA.keptComponents);
+  const cropResult = deriveCrop(blot, meta.photometric, angleDeg, bandHeight, state.thresholdMethod, manualThreshold, state.padding);
+
+  // Preview must be shown post-rotation (deskewed), using the exact same warp
+  // as the export branch would, so the crop rect the user drags lines up
+  // with what actually gets cropped. warpRotate and deriveCrop's internal
+  // rotate share identical expand-canvas math, so their dimensions match.
+  const previewSource = state.invert ? invertBlot(blot) : blot;
+  const forPreview = warpRotate(previewSource, angleDeg);
+  const preview = toPreview(forPreview);
+
+  return {
+    preview: { data: preview.data, width: preview.width, height: preview.height },
+    // Overlay mask must live in the same (rotated) coordinate space as the
+    // preview and crop, so this is deriveCrop's pass-B mask, not pass A's.
+    mask: { data: cropResult.keptMask, w: cropResult.rotatedW, h: cropResult.rotatedH },
+    thresholdValue: passA.thresholdValue,
+    componentCount: cropResult.keptComponents.length,
+    angleDeg,
+    angleMethod,
+    suggestedCrop: cropResult.crop,
+    rotatedW: cropResult.rotatedW,
+    rotatedH: cropResult.rotatedH,
+  };
+}
 
 self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   const msg = e.data;
-  if (msg.kind !== 'decode') return;
-  try {
-    const result = await decodeTiff(msg.buffer, msg.filename);
-    let min = Infinity;
-    let max = -Infinity;
-    let sum = 0;
-    for (let i = 0; i < result.blot.data.length; i++) {
-      const v = result.blot.data[i];
-      if (v < min) min = v;
-      if (v > max) max = v;
-      sum += v;
-    }
-    const preview = toPreview(result.blot);
-    const analysis = analyzePassA(result.blot, result.meta.photometric);
-    const angle = detectAngle(analysis.keptComponents, analysis.mask, analysis.w, analysis.h);
-    const bandHeight = estimateBandHeight(analysis.keptComponents);
-    const cropResult = deriveCrop(result.blot, result.meta.photometric, angle.angleDeg, bandHeight);
+  const post = (response: WorkerResponse, transfer: Transferable[] = []) =>
+    (self as unknown as Worker).postMessage(response, transfer);
 
-    const response: WorkerResponse = {
-      kind: 'decode-ok',
-      filename: msg.filename,
-      stats: { min, max, mean: sum / result.blot.data.length },
-      meta: result.meta,
-      preview: { data: preview.data, width: preview.width, height: preview.height },
-      mask: { data: analysis.keptMask, w: analysis.w, h: analysis.h },
-      thresholdValue: analysis.thresholdValue,
-      componentCount: analysis.keptComponents.length,
-      angleDeg: angle.angleDeg,
-      angleMethod: angle.method,
-      crop: cropResult.crop,
-      rotatedW: cropResult.rotatedW,
-      rotatedH: cropResult.rotatedH,
-    };
-    (self as unknown as Worker).postMessage(response, [preview.data.buffer, analysis.keptMask.buffer]);
-  } catch (err) {
-    const response: WorkerResponse = {
-      kind: 'decode-error',
-      filename: msg.filename,
-      message: err instanceof Error ? err.message : String(err),
-    };
-    (self as unknown as Worker).postMessage(response);
+  if (msg.kind === 'decode') {
+    try {
+      const result = await decodeTiff(msg.buffer, msg.filename);
+      cached = { blot: result.blot, meta: result.meta };
+
+      let min = Infinity;
+      let max = -Infinity;
+      let sum = 0;
+      for (let i = 0; i < result.blot.data.length; i++) {
+        const v = result.blot.data[i];
+        if (v < min) min = v;
+        if (v > max) max = v;
+        sum += v;
+      }
+      post({
+        kind: 'decode-ok',
+        filename: msg.filename,
+        stats: { min, max, mean: sum / result.blot.data.length },
+        meta: result.meta,
+      });
+    } catch (err) {
+      cached = null;
+      post({ kind: 'decode-error', filename: msg.filename, message: err instanceof Error ? err.message : String(err) });
+    }
+    return;
+  }
+
+  if (msg.kind === 'recompute') {
+    try {
+      const out = recompute(msg.state);
+      post({ kind: 'recompute-ok', id: msg.id, ...out }, [out.preview.data.buffer, out.mask.data.buffer]);
+    } catch (err) {
+      post({ kind: 'recompute-error', id: msg.id, message: err instanceof Error ? err.message : String(err) });
+    }
   }
 };
